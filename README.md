@@ -102,6 +102,17 @@ cd caelestia-desktop-hud
   19:00|Evening Walk|Tomorrow
   ```
 
+### GitHub Activity Widget
+
+No configuration needed — the widget automatically fetches **your own** GitHub activity based on whoever is authenticated with the GitHub CLI on your machine. Just run once:
+
+```bash
+gh auth login
+```
+
+> [!NOTE]
+> If `gh` is not installed or not authenticated, the widget silently falls back to the last cached data (`~/.cache/caelestia/github_activity.json`). No crash, just stale data.
+
 ### Dancing Mascots & Language
 
 - Mascot GIFs/WebPs live in `~/.config/quickshell/caelestia/assets/` (`shigurepls.webp`, `konatapls.gif`) and are listed in `danceMascot.mascots` inside `modules/background/Background.qml`. Drop more 7TV transparent `.webp`/`.gif` files there and add them to the array!
