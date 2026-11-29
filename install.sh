@@ -93,7 +93,7 @@ mkdir -p "$QS_DIR/modules/background" "$QS_DIR/scripts" "$QS_DIR/assets"
 cp -f "$REPO_DIR"/modules/background/*.qml "$QS_DIR/modules/background/"
 cp -f "$REPO_DIR"/scripts/*.py "$QS_DIR/scripts/"
 chmod +x "$QS_DIR"/scripts/*.py
-cp -f "$REPO_DIR"/assets/* "$QS_DIR/assets/"
+cp -f "$REPO_DIR"/assets/shigurepls.webp "$REPO_DIR"/assets/konatapls.gif "$QS_DIR/assets/"
 ok "Overlay files installed into $QS_DIR"
 
 # Sample todo & agenda files (only if absent)
@@ -128,6 +128,7 @@ if os.path.isfile(path):
 
 bg = data.setdefault("background", {})
 bg.setdefault("wallpaperEnabled", True)
+bg.setdefault("desktopClock", {})["enabled"] = False
 dc = bg.setdefault("depthClock", {})
 dc.setdefault("enabled", True)
 dc["depthEffect"] = depth_flag

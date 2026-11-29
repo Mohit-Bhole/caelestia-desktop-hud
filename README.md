@@ -2,7 +2,9 @@
 
 Borderless, Material You–synced desktop widgets, an iOS-style AI depth-effect clock, live synced lyrics, and animated companions for **[Caelestia Shell](https://github.com/caelestia-dots/shell)** (Quickshell + Hyprland).
 
-![Desktop Preview](preview.jpg)
+![Caelestia Desktop HUD Demo](assets/demo.gif)
+
+> **[▶ Watch full 1080p MP4 recording (with audio)](assets/demo.mp4)** · [Static screenshot](preview.jpg)
 
 ## Features
 
