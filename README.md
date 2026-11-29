@@ -110,6 +110,21 @@ cd caelestia-desktop-hud
 
 ---
 
+## Tested on
+
+| Component | Version |
+|-----------|---------|
+| **Distro** | CachyOS (Arch-based) |
+| **Compositor** | Hyprland |
+| **Shell** | Caelestia Shell (Quickshell 0.2.x) |
+| **Display** | 1920×1080 |
+| **Qt** | 6.11.x |
+
+> [!NOTE]
+> Positions are tuned for **1920×1080**. If you run a different resolution, adjust `x` / `y` / `rightMargin` values in `modules/background/Background.qml`.
+
+---
+
 ## Credits
 
 - Built on top of **[Caelestia Shell](https://github.com/caelestia-dots/shell)**
