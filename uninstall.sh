@@ -17,6 +17,7 @@ SEEDED_MARKER="$QS_DIR/.seeded-from-system"
 AUTO_YES=0
 CHANGED=0
 RESTORE_FAILED=0
+BACKUP_DIR=""
 
 usage() {
     cat <<'EOF'
@@ -63,6 +64,7 @@ warn() {
 err() {
     printf '\033[1;31m  ✗\033[0m %s\n' "$*" >&2
 }
+
 confirm() {
     local prompt="$1"
     local reply=""
@@ -107,7 +109,7 @@ remove_service() {
         rm -f -- "$SERVICE_FILE" "$SERVICE_WANTS"
 
         if command -v systemctl >/dev/null 2>&1; then
-            systemctl --user daemon-reload || \
+            systemctl --user daemon-reload ||
                 warn "Systemd daemon reload failed."
         fi
 
@@ -159,28 +161,27 @@ restore_directory() {
 }
 
 restore_backup() {
-    local backup_dir
-
     if [[ ! -f "$BACKUP_RECORD" ]]; then
         warn "No backup record found at $BACKUP_RECORD."
         return 0
     fi
 
-    IFS= read -r backup_dir < "$BACKUP_RECORD" || true
+    # Read and retain the backup path for later cleanup.
+    IFS= read -r BACKUP_DIR < "$BACKUP_RECORD" || true
 
-    if [[ -z "$backup_dir" || ! -d "$backup_dir" ]]; then
-        warn "Backup directory is missing. Nothing restored."
+    if [[ -z "$BACKUP_DIR" || ! -d "$BACKUP_DIR" ]]; then
+        err "Backup directory is missing. Nothing restored."
         return 1
     fi
 
     # Only trust backup directories created inside QS_DIR.
-    if [[ "$(dirname -- "$backup_dir")" != "$QS_DIR" ||
-          "$(basename -- "$backup_dir")" != .backup-desktop-hud-* ]]; then
-        err "Invalid backup directory path: $backup_dir"
+    if [[ "$(dirname -- "$BACKUP_DIR")" != "$QS_DIR" ||
+          "$(basename -- "$BACKUP_DIR")" != .backup-desktop-hud-* ]]; then
+        err "Invalid backup directory path: $BACKUP_DIR"
         return 1
     fi
 
-    info "Restoring backup from $backup_dir..."
+    info "Restoring backup from $BACKUP_DIR..."
 
     if ! remove_hud_files; then
         warn "Could not remove all HUD files."
@@ -188,31 +189,31 @@ restore_backup() {
     fi
 
     if ! restore_directory \
-        "$backup_dir/modules/background" \
+        "$BACKUP_DIR/modules/background" \
         "$QS_DIR/modules/background"; then
         warn "Failed to restore background modules."
         RESTORE_FAILED=1
     fi
 
     if ! restore_directory \
-        "$backup_dir/scripts" \
+        "$BACKUP_DIR/scripts" \
         "$QS_DIR/scripts"; then
         warn "Failed to restore scripts."
         RESTORE_FAILED=1
     fi
 
-    if [[ -f "$backup_dir/caelestia-shell.json" ]]; then
+    if [[ -f "$BACKUP_DIR/caelestia-shell.json" ]]; then
         if ! cp -af -- \
-            "$backup_dir/caelestia-shell.json" \
+            "$BACKUP_DIR/caelestia-shell.json" \
             "$CAELESTIA_CFG_DIR/shell.json"; then
             warn "Failed to restore Caelestia shell.json."
             RESTORE_FAILED=1
         fi
     fi
 
-    if [[ -f "$backup_dir/qs-shell.json" ]]; then
+    if [[ -f "$BACKUP_DIR/qs-shell.json" ]]; then
         if ! cp -af -- \
-            "$backup_dir/qs-shell.json" \
+            "$BACKUP_DIR/qs-shell.json" \
             "$QS_DIR/shell.json"; then
             warn "Failed to restore Quickshell shell.json."
             RESTORE_FAILED=1
@@ -224,13 +225,11 @@ restore_backup() {
         return 1
     fi
 
-    rm -f -- "$BACKUP_RECORD"
-
     CHANGED=1
-
     ok "Original files restored"
 
-    # Keep the backup until the seeded-copy decision is complete.
+    # Do not delete BACKUP_RECORD here.
+    # cleanup_backup() needs the retained BACKUP_DIR.
     return 0
 }
 
@@ -252,21 +251,35 @@ remove_seeded_config() {
 }
 
 cleanup_backup() {
-    local backup_dir=""
-
-    [[ -f "$BACKUP_RECORD" ]] || return 0
-
-    IFS= read -r backup_dir < "$BACKUP_RECORD" || true
-
-    [[ -n "$backup_dir" && -d "$backup_dir" ]] || return 0
-
-    if [[ "$(dirname -- "$backup_dir")" != "$QS_DIR" ||
-          "$(basename -- "$backup_dir")" != .backup-desktop-hud-* ]]; then
-        warn "Skipping cleanup of untrusted backup path."
+    if [[ -z "$BACKUP_DIR" ]]; then
         return 0
     fi
 
-    rm -rf -- "$backup_dir"
+    # Validate the path before deleting anything.
+    if [[ "$(dirname -- "$BACKUP_DIR")" != "$QS_DIR" ||
+          "$(basename -- "$BACKUP_DIR")" != .backup-desktop-hud-* ]]; then
+        err "Refusing to clean up an untrusted backup path."
+        return 1
+    fi
+
+    if [[ -d "$BACKUP_DIR" ]]; then
+        info "Removing backup directory..."
+
+        if ! rm -rf -- "$BACKUP_DIR"; then
+            err "Could not remove backup directory."
+            return 1
+        fi
+
+        ok "Backup directory cleaned up"
+
+    elif [[ -d "$QS_DIR" ]]; then
+        # The user kept the configuration, so a missing backup is unexpected.
+        err "Backup directory is missing. Preserving backup record."
+        return 1
+    fi
+
+    # Remove the record only after successful cleanup.
+    rm -f -- "$BACKUP_RECORD"
 }
 
 get_caelestia_pids() {
@@ -356,19 +369,23 @@ main() {
 
     remove_service
 
-    if restore_backup; then
-        if (( RESTORE_FAILED == 0 )); then
-            remove_seeded_config
-
-            if [[ -d "$QS_DIR" ]]; then
-                cleanup_backup
-            fi
-        fi
+    if ! restore_backup; then
+        err "Could not restore the backup. Existing backup data has been preserved."
+        return 1
     fi
 
     if (( RESTORE_FAILED == 1 )); then
-        err "Uninstallation incomplete. Fix the restoration errors before retrying."
+        err "Uninstallation incomplete. Fix restoration errors before retrying."
         return 1
+    fi
+
+    if [[ -n "$BACKUP_DIR" ]]; then
+        remove_seeded_config
+
+        if ! cleanup_backup; then
+            err "Backup cleanup failed. Backup record preserved."
+            return 1
+        fi
     fi
 
     if (( CHANGED == 0 )); then
@@ -378,7 +395,7 @@ main() {
     fi
 
     if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
-        restart_caelestia || \
+        restart_caelestia ||
             warn "Uninstallation completed, but Caelestia needs attention."
     else
         warn "Restart Caelestia manually after entering your Wayland session."
