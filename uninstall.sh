@@ -176,7 +176,84 @@ remove_hud_files() {
         "$QS_DIR/assets/shigurepls.webp" \
         "$QS_DIR/assets/konatapls.gif" || rc=1
 
+    # install.sh records every file it installs. Removing exactly those keeps
+    # uninstall correct when the repo gains files between versions. Entries are
+    # validated: only plain file names under the three known directories.
+    local rel
+    if [[ -n "$BACKUP_DIR" && -f "$BACKUP_DIR/manifest.txt" ]]; then
+        while IFS= read -r rel || [[ -n "$rel" ]]; do
+            [[ "$rel" =~ ^(modules/background/[A-Za-z0-9._-]+\.qml|scripts/[A-Za-z0-9._-]+\.py|assets/[A-Za-z0-9._-]+)$ ]] || continue
+            rm -f -- "$QS_DIR/$rel" || rc=1
+        done < "$BACKUP_DIR/manifest.txt"
+    fi
+
     return "$rc"
+}
+
+# Take the settings install.sh adds back out of a shell.json that did not exist
+# before the install, leaving anything else in it alone. Deletes the file if
+# nothing else is left. Follows symlinks so dotfile setups keep their link.
+strip_hud_json() {
+    local target="$1"
+    [[ -e "$target" ]] || return 0
+    if ! command -v python3 >/dev/null 2>&1; then
+        warn "python3 not found; could not remove the HUD settings from $target"
+        return 0
+    fi
+    python3 - "$target" <<'PY' || warn "Could not clean the HUD settings out of $target; please check it by hand."
+import json, os, stat, sys
+
+path = os.path.realpath(sys.argv[1])
+try:
+    with open(path) as f:
+        raw = f.read()
+    if not raw.strip():
+        sys.exit(0)
+    data = json.loads(raw)
+except (OSError, ValueError) as e:
+    sys.exit(f"{path}: {e}")
+if not isinstance(data, dict):
+    sys.exit(f"{path}: top-level value is not a JSON object")
+
+bg = data.get("background")
+if isinstance(bg, dict):
+    bg.pop("depthClock", None)
+    dc = bg.get("desktopClock")
+    if isinstance(dc, dict):
+        if dc.get("enabled") is False:
+            dc.pop("enabled")
+        if not dc:
+            bg.pop("desktopClock")
+    if bg.get("wallpaperEnabled") is True:
+        bg.pop("wallpaperEnabled")
+    if not bg:
+        data.pop("background")
+
+if not data:
+    os.remove(path)
+else:
+    tmp = f"{path}.tmp.{os.getpid()}"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=4)
+        f.write("\n")
+    os.chmod(tmp, stat.S_IMODE(os.stat(path).st_mode))
+    os.replace(tmp, path)
+PY
+}
+
+# Put a JSON config back the way it was: restore the saved contents (through
+# symlinks, so a dotfile-managed link survives), or, if there was no file
+# before the install, remove only what the installer added.
+restore_json_config() {
+    local name="$1" target="$2" dest
+    if [[ -f "$BACKUP_DIR/$name" ]]; then
+        dest="$(realpath -m -- "$target")" || return 1
+        cp -f -- "$BACKUP_DIR/$name" "$dest"
+    elif [[ -e "$BACKUP_DIR/$name.absent" || ! -f "$BACKUP_DIR/manifest.txt" ]]; then
+        # No saved copy means there was no file before the install. (Backups
+        # made by older installers have no ".absent" marker and no manifest.)
+        strip_hud_json "$target"
+    fi
 }
 
 restore_directory() {
@@ -233,22 +310,14 @@ restore_backup() {
         RESTORE_FAILED=1
     fi
 
-    if [[ -f "$BACKUP_DIR/caelestia-shell.json" ]]; then
-        if ! cp -af -- \
-            "$BACKUP_DIR/caelestia-shell.json" \
-            "$CAELESTIA_CFG_DIR/shell.json"; then
-            warn "Failed to restore Caelestia shell.json."
-            RESTORE_FAILED=1
-        fi
+    if ! restore_json_config caelestia-shell.json "$CAELESTIA_CFG_DIR/shell.json"; then
+        warn "Failed to restore Caelestia shell.json."
+        RESTORE_FAILED=1
     fi
 
-    if [[ -f "$BACKUP_DIR/qs-shell.json" ]]; then
-        if ! cp -af -- \
-            "$BACKUP_DIR/qs-shell.json" \
-            "$QS_DIR/shell.json"; then
-            warn "Failed to restore Quickshell shell.json."
-            RESTORE_FAILED=1
-        fi
+    if ! restore_json_config qs-shell.json "$QS_DIR/shell.json"; then
+        warn "Failed to restore Quickshell shell.json."
+        RESTORE_FAILED=1
     fi
 
     if (( RESTORE_FAILED == 1 )); then
@@ -271,6 +340,7 @@ remove_seeded_config() {
 
     info "A system-wide Caelestia configuration was copied here:"
     info "$QS_DIR"
+    info "Removing it discards any changes you made inside that folder."
 
     if (( REMOVE_SEEDED == 1 )); then
         want_remove=1
