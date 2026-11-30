@@ -20,6 +20,7 @@ CAELESTIA_PGREP_PATTERN='(^|/)(qs|quickshell) -c caelestia([[:space:]]|$)'
 AUTO_YES=0
 REMOVE_SEEDED=0
 CHANGED=0
+SEEDED_KEPT=0
 RESTORE_FAILED=0
 BACKUP_DIR=""
 
@@ -287,6 +288,7 @@ remove_seeded_config() {
             return 1
         fi
     else
+        SEEDED_KEPT=1
         warn "Kept the user-level copy."
         warn "It will continue to shadow the system-wide Caelestia configuration."
         (( AUTO_YES == 1 )) &&
@@ -430,12 +432,16 @@ main() {
         return 1
     fi
 
-    if [[ -n "$BACKUP_DIR" ]]; then
-        if ! remove_seeded_config; then
-            err "Seeded config removal failed. Backup record preserved."
-            return 1
-        fi
+    # Handle the seeded copy even when no backup record exists: an install that
+    # failed after seeding (but before writing the backup record) leaves only
+    # the marker behind, and that copy would otherwise keep shadowing the
+    # system-wide config.
+    if ! remove_seeded_config; then
+        err "Seeded config removal failed. Backup record preserved."
+        return 1
+    fi
 
+    if [[ -n "$BACKUP_DIR" ]]; then
         if ! cleanup_backup; then
             err "Backup cleanup failed. Backup record preserved."
             return 1
@@ -444,7 +450,11 @@ main() {
 
     if (( CHANGED == 0 )); then
         ok "No HUD installation changes found."
-        info "Nothing to uninstall. Caelestia was left untouched."
+        if (( SEEDED_KEPT == 1 )); then
+            info "Only the copied system-wide config remains (kept at your request)."
+        else
+            info "Nothing to uninstall. Caelestia was left untouched."
+        fi
         return 0
     fi
 
