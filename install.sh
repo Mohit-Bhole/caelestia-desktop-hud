@@ -8,6 +8,9 @@ VENV_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/caelestia-rembg"
 REMBG_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/rembg"
 SYSTEMD_USER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 BACKUP_RECORD="${XDG_STATE_HOME:-$HOME/.local/state}/caelestia-desktop-hud-backup"
+# Written when the installer had to copy a system-wide (e.g. pacman) config into
+# $QS_DIR, so uninstall.sh knows it may offer to remove that copy again.
+SEEDED_MARKER="$QS_DIR/.seeded-from-system"
 
 INSTALL_DEPTH=1
 AI_MODEL="birefnet-general"
@@ -43,9 +46,61 @@ ok()    { printf '\033[1;32m  ✓\033[0m %s\n' "$*"; }
 warn()  { printf '\033[1;33m  !\033[0m %s\n' "$*"; }
 err()   { printf '\033[1;31m  ✗\033[0m %s\n' "$*" >&2; }
 
+# Look for a system-wide Caelestia Quickshell config (e.g. the pacman package
+# installs to /etc/xdg/quickshell/caelestia). Prints the path, or returns 1.
+find_system_qs_dir() {
+    local -a dirs
+    local d
+    IFS=: read -ra dirs <<< "${XDG_CONFIG_DIRS:-/etc/xdg}"
+    for d in "${dirs[@]}"; do
+        [[ -n "$d" && -d "$d/quickshell/caelestia" ]] || continue
+        printf '%s\n' "$d/quickshell/caelestia"
+        return 0
+    done
+    return 1
+}
+
+# Copy a (possibly root-owned) config into the user's config dir as a real,
+# writable directory. Quickshell prefers $XDG_CONFIG_HOME over XDG_CONFIG_DIRS,
+# so this copy takes precedence over the packaged one.
+seed_user_config() {
+    local src="$1"
+    [[ -L "$QS_DIR" ]] && rm -f -- "$QS_DIR"
+    mkdir -p "$(dirname "$QS_DIR")"
+    cp -rL -- "$src" "$QS_DIR"
+    chmod -R u+w -- "$QS_DIR"
+    touch "$SEEDED_MARKER"
+    ok "Copied $src -> $QS_DIR"
+}
+
+# A symlink into a root-owned location (e.g. ~/.config/quickshell/caelestia ->
+# /etc/xdg/quickshell/caelestia) passes the checks below, but every write after
+# that would hit a read-only directory. Replace it with a real copy.
+if [[ -L "$QS_DIR" ]]; then
+    link_target="$(readlink -f -- "$QS_DIR" || true)"
+    if [[ -n "$link_target" && -d "$link_target" && ! -w "$link_target" ]]; then
+        warn "$QS_DIR is a symlink to read-only $link_target"
+        warn "Replacing the symlink with a writable copy."
+        seed_user_config "$link_target"
+    fi
+fi
+
 if [[ ! -d "$QS_DIR" ]]; then
-    err "Caelestia Quickshell config not found at: $QS_DIR"
-    echo "Please install Caelestia shell first: https://github.com/caelestia-dots/shell"
+    if sys_dir="$(find_system_qs_dir)"; then
+        warn "No user-level config at $QS_DIR; found system-wide Caelestia at $sys_dir"
+        warn "Copying it so it can be modified without root."
+        warn "The copy takes precedence over the package, so caelestia-shell updates won't apply until it is removed (./uninstall.sh offers to do this)."
+        seed_user_config "$sys_dir"
+    else
+        err "Caelestia Quickshell config not found at: $QS_DIR"
+        err "(also searched XDG_CONFIG_DIRS: ${XDG_CONFIG_DIRS:-/etc/xdg})"
+        echo "Please install Caelestia shell first: https://github.com/caelestia-dots/shell"
+        exit 1
+    fi
+fi
+
+if [[ ! -w "$QS_DIR" ]]; then
+    err "$QS_DIR is not writable by the current user."
     exit 1
 fi
 
@@ -96,7 +151,6 @@ chmod +x "$QS_DIR"/scripts/*.py
 cp -f "$REPO_DIR"/assets/shigurepls.webp "$REPO_DIR"/assets/konatapls.gif "$QS_DIR/assets/"
 ok "Overlay files installed into $QS_DIR"
 
-# Sample todo & agenda files (only if absent)
 mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}"
 if [[ ! -f "${XDG_CONFIG_HOME:-$HOME/.config}/desktop-todo.txt" ]]; then
     cp "$REPO_DIR/examples/desktop-todo.txt" "${XDG_CONFIG_HOME:-$HOME/.config}/desktop-todo.txt"
@@ -107,7 +161,6 @@ if [[ ! -f "${XDG_CONFIG_HOME:-$HOME/.config}/desktop-agenda.txt" ]]; then
     ok "Created sample ~/.config/desktop-agenda.txt"
 fi
 
-# Merge depthClock config safely into shell.json without clobbering user settings
 info "Updating Caelestia shell configuration..."
 merge_json() {
     local target="$1"
@@ -177,7 +230,6 @@ else
     warn "Skipping depth cutout venv & service (--no-depth)."
 fi
 
-# Prime caches if tools are available
 mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/caelestia"
 if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
     info "Fetching initial GitHub activity cache..."
