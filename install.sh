@@ -73,6 +73,31 @@ seed_user_config() {
     ok "Copied $src -> $QS_DIR"
 }
 
+# ---------------------------------------------------------------------------
+# 1. Dependency checks. These run BEFORE anything on disk is created or
+#    modified, so a failure here leaves the system untouched (nothing seeded,
+#    nothing for uninstall.sh to roll back).
+# ---------------------------------------------------------------------------
+info "Checking dependencies..."
+missing_req=()
+for cmd in python3 curl qs; do
+    command -v "$cmd" >/dev/null 2>&1 || missing_req+=("$cmd")
+done
+if (( ${#missing_req[@]} > 0 )); then
+    err "Missing required commands: ${missing_req[*]}"
+    exit 1
+fi
+
+command -v sensors >/dev/null 2>&1 || warn "'sensors' (lm_sensors) not found — CPU temp widget will read sysfs/fallback."
+command -v gh >/dev/null 2>&1 || warn "'gh' (GitHub CLI) not found — GitHub widget needs 'gh auth login' to fetch your stats."
+if command -v fc-list >/dev/null 2>&1; then
+    fc-list : family | grep -qi "Rubik" || warn "Font 'Rubik' not found — install ttf-rubik (or google-fonts) for exact typography."
+fi
+
+# ---------------------------------------------------------------------------
+# 2. Locate (and, if needed, seed) the Caelestia Quickshell config.
+# ---------------------------------------------------------------------------
+
 # A symlink into a root-owned location (e.g. ~/.config/quickshell/caelestia ->
 # /etc/xdg/quickshell/caelestia) passes the checks below, but every write after
 # that would hit a read-only directory. Replace it with a real copy.
@@ -102,22 +127,6 @@ fi
 if [[ ! -w "$QS_DIR" ]]; then
     err "$QS_DIR is not writable by the current user."
     exit 1
-fi
-
-info "Checking dependencies..."
-missing_req=()
-for cmd in python3 curl qs; do
-    command -v "$cmd" >/dev/null 2>&1 || missing_req+=("$cmd")
-done
-if (( ${#missing_req[@]} > 0 )); then
-    err "Missing required commands: ${missing_req[*]}"
-    exit 1
-fi
-
-command -v sensors >/dev/null 2>&1 || warn "'sensors' (lm_sensors) not found — CPU temp widget will read sysfs/fallback."
-command -v gh >/dev/null 2>&1 || warn "'gh' (GitHub CLI) not found — GitHub widget needs 'gh auth login' to fetch your stats."
-if command -v fc-list >/dev/null 2>&1; then
-    fc-list : family | grep -qi "Rubik" || warn "Font 'Rubik' not found — install ttf-rubik (or google-fonts) for exact typography."
 fi
 
 # Backup existing files before modifying
