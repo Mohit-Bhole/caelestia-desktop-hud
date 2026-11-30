@@ -73,11 +73,6 @@ seed_user_config() {
     ok "Copied $src -> $QS_DIR"
 }
 
-# ---------------------------------------------------------------------------
-# 1. Dependency checks. These run BEFORE anything on disk is created or
-#    modified, so a failure here leaves the system untouched (nothing seeded,
-#    nothing for uninstall.sh to roll back).
-# ---------------------------------------------------------------------------
 info "Checking dependencies..."
 missing_req=()
 for cmd in python3 curl qs; do
@@ -94,13 +89,6 @@ if command -v fc-list >/dev/null 2>&1; then
     fc-list : family | grep -qi "Rubik" || warn "Font 'Rubik' not found — install ttf-rubik (or google-fonts) for exact typography."
 fi
 
-# ---------------------------------------------------------------------------
-# 2. Locate (and, if needed, seed) the Caelestia Quickshell config.
-# ---------------------------------------------------------------------------
-
-# A symlink into a root-owned location (e.g. ~/.config/quickshell/caelestia ->
-# /etc/xdg/quickshell/caelestia) passes the checks below, but every write after
-# that would hit a read-only directory. Replace it with a real copy.
 if [[ -L "$QS_DIR" ]]; then
     link_target="$(readlink -f -- "$QS_DIR" || true)"
     if [[ -n "$link_target" && -d "$link_target" && ! -w "$link_target" ]]; then
