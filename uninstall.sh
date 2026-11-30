@@ -5,6 +5,30 @@ QS_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/caelestia"
 CAELESTIA_CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/caelestia"
 SYSTEMD_USER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 BACKUP_RECORD="${XDG_STATE_HOME:-$HOME/.local/state}/caelestia-desktop-hud-backup"
+# Written by install.sh when it copied a system-wide config into $QS_DIR.
+SEEDED_MARKER="$QS_DIR/.seeded-from-system"
+
+AUTO_YES=0
+
+usage() {
+    cat <<'EOF'
+Usage: ./uninstall.sh [OPTIONS]
+
+Remove Caelestia Desktop HUD and restore the files that install.sh backed up.
+
+Options:
+  -y, --yes          Non-interactive mode (assume yes to prompts)
+  -h, --help         Show this help message
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -y|--yes) AUTO_YES=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "Unknown option: $1"; usage; exit 1 ;;
+    esac
+done
 
 info() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m  ✓\033[0m %s\n' "$*"; }
@@ -41,6 +65,27 @@ if [[ -f "$BACKUP_RECORD" ]]; then
     fi
 else
     warn "No backup record found at $BACKUP_RECORD."
+fi
+
+# If install.sh had to copy a system-wide (e.g. pacman) config into the user's
+# config dir, that copy now shadows the packaged one. Offer to remove it so the
+# packaged shell (and its updates) is used again. Only ever done for a copy that
+# install.sh itself created (marker present), never for a user's own config.
+if [[ -f "$SEEDED_MARKER" && -d "$QS_DIR" && ! -L "$QS_DIR" ]]; then
+    remove_copy=0
+    if (( AUTO_YES == 1 )); then
+        remove_copy=1
+    elif [[ -t 0 ]]; then
+        read -r -p "Remove the user-level copy of Caelestia at $QS_DIR created by install.sh? [y/N] " reply || reply=""
+        [[ "$reply" =~ ^[Yy]([Ee][Ss])?$ ]] && remove_copy=1
+    fi
+
+    if (( remove_copy == 1 )); then
+        rm -rf -- "$QS_DIR"
+        ok "Removed $QS_DIR; the system-wide Caelestia config is used again"
+    else
+        warn "Kept $QS_DIR; it still shadows the system-wide config. Remove it manually (or re-run with -y) to use the packaged one."
+    fi
 fi
 
 if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
