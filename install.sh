@@ -8,8 +8,7 @@ VENV_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/caelestia-rembg"
 REMBG_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/rembg"
 SYSTEMD_USER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 BACKUP_RECORD="${XDG_STATE_HOME:-$HOME/.local/state}/caelestia-desktop-hud-backup"
-# Written when the installer had to copy a system-wide (e.g. pacman) config into
-# $QS_DIR, so uninstall.sh knows it may offer to remove that copy again.
+# Written when the installer had to copy a system-wide (e.g. pacman) config into $QS_DIR, so uninstall.sh knows it may offer to remove that copy again.
 SEEDED_MARKER="$QS_DIR/.seeded-from-system"
 
 INSTALL_DEPTH=1
