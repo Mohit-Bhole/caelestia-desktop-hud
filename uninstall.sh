@@ -14,7 +14,11 @@ SERVICE_WANTS="$SYSTEMD_USER_DIR/default.target.wants/caelestia-depth-preload.se
 BACKUP_RECORD="$STATE_HOME/caelestia-desktop-hud-backup"
 SEEDED_MARKER="$QS_DIR/.seeded-from-system"
 
+# Matches qs/quickshell processes running the caelestia config (ERE for pgrep -f).
+CAELESTIA_PGREP_PATTERN='(^|/)(qs|quickshell) -c caelestia([[:space:]]|$)'
+
 AUTO_YES=0
+REMOVE_SEEDED=0
 CHANGED=0
 RESTORE_FAILED=0
 BACKUP_DIR=""
@@ -26,8 +30,10 @@ Usage: ./uninstall.sh [OPTIONS]
 Remove Caelestia Desktop HUD and restore backed-up files.
 
 Options:
-  -y, --yes       Non-interactive mode
-  -h, --help      Show this help message
+  -y, --yes                Non-interactive mode. The copied (seeded) Caelestia
+                           config is KEPT unless --remove-seeded-config is also given.
+  --remove-seeded-config   Remove the copied system-wide config without asking.
+  -h, --help               Show this help message
 EOF
 }
 
@@ -35,6 +41,10 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         -y|--yes)
             AUTO_YES=1
+            shift
+            ;;
+        --remove-seeded-config)
+            REMOVE_SEEDED=1
             shift
             ;;
         -h|--help)
@@ -82,6 +92,23 @@ confirm() {
     [[ "$reply" =~ ^[Yy]([Ee][Ss])?$ ]]
 }
 
+# The backup path comes from a file, so treat it as untrusted.
+# Valid only if: expected name, a real directory (not a symlink), and its
+# parent resolves to the same place as QS_DIR (handles symlinks and "..").
+validate_backup_dir() {
+    local dir="$1"
+    local real_qs real_parent
+
+    [[ -n "$dir" && "$dir" != *$'\n'* ]] || return 1
+    [[ "$(basename -- "$dir")" =~ ^\.backup-desktop-hud-[0-9]{8}-[0-9]{6}$ ]] || return 1
+    [[ -d "$dir" && ! -L "$dir" ]] || return 1
+
+    real_qs="$(realpath -e -- "$QS_DIR" 2>/dev/null)" || return 1
+    real_parent="$(realpath -e -- "$(dirname -- "$dir")" 2>/dev/null)" || return 1
+
+    [[ "$real_parent" == "$real_qs" ]]
+}
+
 remove_service() {
     local service_active=0
 
@@ -118,6 +145,7 @@ remove_service() {
 }
 
 remove_hud_files() {
+    local rc=0
     local f
 
     for f in \
@@ -131,7 +159,7 @@ remove_hud_files() {
         DesktopWeather \
         GithubActivity
     do
-        rm -f -- "$QS_DIR/modules/background/$f.qml"
+        rm -f -- "$QS_DIR/modules/background/$f.qml" || rc=1
     done
 
     for f in \
@@ -140,23 +168,31 @@ remove_hud_files() {
         github_activity \
         sys_metrics
     do
-        rm -f -- "$QS_DIR/scripts/$f.py"
+        rm -f -- "$QS_DIR/scripts/$f.py" || rc=1
     done
 
     rm -f -- \
         "$QS_DIR/assets/shigurepls.webp" \
-        "$QS_DIR/assets/konatapls.gif"
+        "$QS_DIR/assets/konatapls.gif" || rc=1
+
+    return "$rc"
 }
 
 restore_directory() {
     local source="$1"
     local destination="$2"
 
-    [[ -d "$source" ]] || return 0
+    if [[ ! -d "$source" || -L "$source" ]]; then
+        err "Backup directory is missing or invalid: $source"
+        return 1
+    fi
 
-    mkdir -p "$destination"
+    if ! mkdir -p -- "$destination"; then
+        err "Could not create destination directory: $destination"
+        return 1
+    fi
 
-    # Include hidden files as well.
+    # Including hidden files as well:-)
     cp -a -- "$source/." "$destination/"
 }
 
@@ -169,15 +205,9 @@ restore_backup() {
     # Read and retain the backup path for later cleanup.
     IFS= read -r BACKUP_DIR < "$BACKUP_RECORD" || true
 
-    if [[ -z "$BACKUP_DIR" || ! -d "$BACKUP_DIR" ]]; then
-        err "Backup directory is missing. Nothing restored."
-        return 1
-    fi
-
-    # Only trust backup directories created inside QS_DIR.
-    if [[ "$(dirname -- "$BACKUP_DIR")" != "$QS_DIR" ||
-          "$(basename -- "$BACKUP_DIR")" != .backup-desktop-hud-* ]]; then
-        err "Invalid backup directory path: $BACKUP_DIR"
+    if [[ -z "$BACKUP_DIR" ]] || ! validate_backup_dir "$BACKUP_DIR"; then
+        err "Backup record points to a missing or untrusted directory: ${BACKUP_DIR:-<empty>}"
+        err "Nothing was changed. If the backup is really gone, delete $BACKUP_RECORD manually."
         return 1
     fi
 
@@ -221,48 +251,63 @@ restore_backup() {
     fi
 
     if (( RESTORE_FAILED == 1 )); then
-        err "Restoration incomplete. Backups have been preserved."
+        err "Restoration incomplete. Backup directory and record have been preserved."
         return 1
     fi
 
     CHANGED=1
     ok "Original files restored"
 
-    # Do not delete BACKUP_RECORD here.
-    # cleanup_backup() needs the retained BACKUP_DIR.
+    # Do not delete BACKUP_RECORD here: cleanup_backup() needs it.
     return 0
 }
 
 remove_seeded_config() {
+    local want_remove=0
+
     [[ -f "$SEEDED_MARKER" ]] || return 0
     [[ -d "$QS_DIR" && ! -L "$QS_DIR" ]] || return 0
 
     info "A system-wide Caelestia configuration was copied here:"
     info "$QS_DIR"
 
-    if confirm "Remove this user-level copy and use the system-wide configuration again?"; then
-        rm -rf -- "$QS_DIR"
-        CHANGED=1
-        ok "User-level copy removed"
+    if (( REMOVE_SEEDED == 1 )); then
+        want_remove=1
+    elif (( AUTO_YES == 0 )) &&
+         confirm "Remove this user-level copy and use the system-wide configuration again?"; then
+        want_remove=1
+    fi
+
+    if (( want_remove == 1 )); then
+        if rm -rf -- "$QS_DIR"; then
+            CHANGED=1
+            ok "User-level copy removed"
+        else
+            err "Could not fully remove $QS_DIR. Backup record preserved."
+            return 1
+        fi
     else
         warn "Kept the user-level copy."
         warn "It will continue to shadow the system-wide Caelestia configuration."
+        (( AUTO_YES == 1 )) &&
+            warn "Use --remove-seeded-config to remove it non-interactively."
     fi
+
+    return 0
 }
 
 cleanup_backup() {
-    if [[ -z "$BACKUP_DIR" ]]; then
-        return 0
-    fi
+    [[ -n "$BACKUP_DIR" ]] || return 0
 
-    # Validate the path before deleting anything.
-    if [[ "$(dirname -- "$BACKUP_DIR")" != "$QS_DIR" ||
-          "$(basename -- "$BACKUP_DIR")" != .backup-desktop-hud-* ]]; then
-        err "Refusing to clean up an untrusted backup path."
-        return 1
-    fi
+    if [[ ! -e "$QS_DIR" ]]; then
+        # The seeded copy (and the backup inside it) was removed together.
+        :
+    elif [[ -e "$BACKUP_DIR" || -L "$BACKUP_DIR" ]]; then
+        if ! validate_backup_dir "$BACKUP_DIR"; then
+            err "Refusing to clean up an untrusted backup path: $BACKUP_DIR"
+            return 1
+        fi
 
-    if [[ -d "$BACKUP_DIR" ]]; then
         info "Removing backup directory..."
 
         if ! rm -rf -- "$BACKUP_DIR"; then
@@ -271,20 +316,21 @@ cleanup_backup() {
         fi
 
         ok "Backup directory cleaned up"
-
-    elif [[ -d "$QS_DIR" ]]; then
+    else
         # The user kept the configuration, so a missing backup is unexpected.
         err "Backup directory is missing. Preserving backup record."
         return 1
     fi
 
     # Remove the record only after successful cleanup.
-    rm -f -- "$BACKUP_RECORD"
+    if ! rm -f -- "$BACKUP_RECORD"; then
+        err "Could not remove backup record $BACKUP_RECORD."
+        return 1
+    fi
 }
 
 get_caelestia_pids() {
-    pgrep -u "$UID" -f \
-        '(^|/)qs -c caelestia([[:space:]]|$)' || true
+    pgrep -u "$UID" -f "$CAELESTIA_PGREP_PATTERN" || true
 }
 
 restart_caelestia() {
@@ -326,7 +372,9 @@ restart_caelestia() {
         warn "Graceful shutdown did not finish. Sending SIGTERM..."
 
         while IFS= read -r pid; do
-            [[ -n "$pid" ]] && kill -TERM "$pid" 2>/dev/null || true
+            if [[ -n "$pid" ]]; then
+                kill -TERM "$pid" 2>/dev/null || true
+            fi
         done <<< "$pids"
 
         for ((attempt = 0; attempt < 25; attempt++)); do
@@ -351,9 +399,12 @@ restart_caelestia() {
 
     setsid caelestia shell -d >/dev/null 2>&1 < /dev/null &
 
-    sleep 1
-
-    pids="$(get_caelestia_pids)"
+    # Poll for up to ~5 seconds for the new instance to appear.
+    for ((attempt = 0; attempt < 25; attempt++)); do
+        sleep 0.2
+        pids="$(get_caelestia_pids)"
+        [[ -n "$pids" ]] && break
+    done
 
     if [[ -n "$pids" ]]; then
         ok "Caelestia restarted"
@@ -380,7 +431,10 @@ main() {
     fi
 
     if [[ -n "$BACKUP_DIR" ]]; then
-        remove_seeded_config
+        if ! remove_seeded_config; then
+            err "Seeded config removal failed. Backup record preserved."
+            return 1
+        fi
 
         if ! cleanup_backup; then
             err "Backup cleanup failed. Backup record preserved."
