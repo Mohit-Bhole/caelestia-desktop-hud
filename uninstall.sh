@@ -1,96 +1,392 @@
-#!/usr/bin/env bash
-set -euo pipefail
 
-QS_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/caelestia"
-CAELESTIA_CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/caelestia"
-SYSTEMD_USER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-BACKUP_RECORD="${XDG_STATE_HOME:-$HOME/.local/state}/caelestia-desktop-hud-backup"
-# Written by install.sh when it copied a system-wide config into $QS_DIR.
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+
+QS_DIR="$CONFIG_HOME/quickshell/caelestia"
+CAELESTIA_CFG_DIR="$CONFIG_HOME/caelestia"
+
+SYSTEMD_USER_DIR="$CONFIG_HOME/systemd/user"
+SERVICE_FILE="$SYSTEMD_USER_DIR/caelestia-depth-preload.service"
+SERVICE_WANTS="$SYSTEMD_USER_DIR/default.target.wants/caelestia-depth-preload.service"
+
+BACKUP_RECORD="$STATE_HOME/caelestia-desktop-hud-backup"
 SEEDED_MARKER="$QS_DIR/.seeded-from-system"
 
 AUTO_YES=0
+CHANGED=0
+RESTORE_FAILED=0
 
 usage() {
     cat <<'EOF'
 Usage: ./uninstall.sh [OPTIONS]
 
-Remove Caelestia Desktop HUD and restore the files that install.sh backed up.
+Remove Caelestia Desktop HUD and restore backed-up files.
 
 Options:
-  -y, --yes          Non-interactive mode (assume yes to prompts)
-  -h, --help         Show this help message
+  -y, --yes       Non-interactive mode
+  -h, --help      Show this help message
 EOF
 }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        -y|--yes) AUTO_YES=1; shift ;;
-        -h|--help) usage; exit 0 ;;
-        *) echo "Unknown option: $1"; usage; exit 1 ;;
+        -y|--yes)
+            AUTO_YES=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $1"
+            usage
+            exit 1
+            ;;
     esac
 done
 
-info() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
-ok()   { printf '\033[1;32m  ✓\033[0m %s\n' "$*"; }
-warn() { printf '\033[1;33m  !\033[0m %s\n' "$*"; }
+info() {
+    printf '\033[1;34m==>\033[0m %s\n' "$*"
+}
 
-if command -v systemctl >/dev/null 2>&1; then
-    info "Disabling caelestia-depth-preload.service..."
-    systemctl --user disable --now caelestia-depth-preload.service >/dev/null 2>&1 || true
-    rm -f "$SYSTEMD_USER_DIR/caelestia-depth-preload.service"
-    systemctl --user daemon-reload >/dev/null 2>&1 || true
-    ok "Service removed"
-fi
+ok() {
+    printf '\033[1;32m  ✓\033[0m %s\n' "$*"
+}
 
-if [[ -f "$BACKUP_RECORD" ]]; then
-    BACKUP_DIR="$(cat "$BACKUP_RECORD")"
-    if [[ -d "$BACKUP_DIR" ]]; then
-        info "Restoring backup from $BACKUP_DIR..."
-        for f in DepthClock DesktopAgenda DesktopLyrics DesktopNowPlaying DesktopSectionHeader DesktopSystem DesktopTodo DesktopWeather GithubActivity; do
-            rm -f "$QS_DIR/modules/background/$f.qml"
-        done
-        for f in depth_analyse depth_preload github_activity sys_metrics; do
-            rm -f "$QS_DIR/scripts/$f.py"
-        done
-        rm -f "$QS_DIR/assets/shigurepls.webp" "$QS_DIR/assets/konatapls.gif"
+warn() {
+    printf '\033[1;33m  !\033[0m %s\n' "$*"
+}
 
-        [[ -d "$BACKUP_DIR/modules/background" ]] && cp -af "$BACKUP_DIR/modules/background/"* "$QS_DIR/modules/background/" 2>/dev/null || true
-        [[ -d "$BACKUP_DIR/scripts" ]] && cp -af "$BACKUP_DIR/scripts/"* "$QS_DIR/scripts/" 2>/dev/null || true
-        [[ -f "$BACKUP_DIR/caelestia-shell.json" ]] && cp -af "$BACKUP_DIR/caelestia-shell.json" "$CAELESTIA_CFG_DIR/shell.json"
-        [[ -f "$BACKUP_DIR/qs-shell.json" ]] && cp -af "$BACKUP_DIR/qs-shell.json" "$QS_DIR/shell.json"
-        rm -f "$BACKUP_RECORD"
-        ok "Original files restored"
-    else
-        warn "Backup directory $BACKUP_DIR missing; nothing restored automatically."
-    fi
-else
-    warn "No backup record found at $BACKUP_RECORD."
-fi
+err() {
+    printf '\033[1;31m  ✗\033[0m %s\n' "$*" >&2
+}
+confirm() {
+    local prompt="$1"
+    local reply=""
 
-# If install.sh had to copy a system-wide (e.g. pacman) config into the user's
-# config dir, that copy now shadows the packaged one. Offer to remove it so the
-# packaged shell (and its updates) is used again. Only ever done for a copy that
-# install.sh itself created (marker present), never for a user's own config.
-if [[ -f "$SEEDED_MARKER" && -d "$QS_DIR" && ! -L "$QS_DIR" ]]; then
-    remove_copy=0
     if (( AUTO_YES == 1 )); then
-        remove_copy=1
-    elif [[ -t 0 ]]; then
-        read -r -p "Remove the user-level copy of Caelestia at $QS_DIR created by install.sh? [y/N] " reply || reply=""
-        [[ "$reply" =~ ^[Yy]([Ee][Ss])?$ ]] && remove_copy=1
+        return 0
     fi
 
-    if (( remove_copy == 1 )); then
+    if [[ ! -t 0 ]]; then
+        return 1
+    fi
+
+    read -r -p "$prompt [y/N] " reply || reply=""
+
+    [[ "$reply" =~ ^[Yy]([Ee][Ss])?$ ]]
+}
+
+remove_service() {
+    local service_active=0
+
+    if command -v systemctl >/dev/null 2>&1; then
+        if systemctl --user is-active --quiet caelestia-depth-preload.service ||
+           systemctl --user is-enabled --quiet caelestia-depth-preload.service; then
+            service_active=1
+        fi
+    fi
+
+    if [[ -e "$SERVICE_FILE" || -L "$SERVICE_WANTS" ]] ||
+       (( service_active == 1 )); then
+
+        CHANGED=1
+
+        info "Removing depth preload service..."
+
+        if command -v systemctl >/dev/null 2>&1; then
+            if ! systemctl --user disable --now \
+                caelestia-depth-preload.service >/dev/null 2>&1; then
+                warn "Could not completely disable the service."
+            fi
+        fi
+
+        rm -f -- "$SERVICE_FILE" "$SERVICE_WANTS"
+
+        if command -v systemctl >/dev/null 2>&1; then
+            systemctl --user daemon-reload || \
+                warn "Systemd daemon reload failed."
+        fi
+
+        ok "Service removed"
+    fi
+}
+
+remove_hud_files() {
+    local f
+
+    for f in \
+        DepthClock \
+        DesktopAgenda \
+        DesktopLyrics \
+        DesktopNowPlaying \
+        DesktopSectionHeader \
+        DesktopSystem \
+        DesktopTodo \
+        DesktopWeather \
+        GithubActivity
+    do
+        rm -f -- "$QS_DIR/modules/background/$f.qml"
+    done
+
+    for f in \
+        depth_analyse \
+        depth_preload \
+        github_activity \
+        sys_metrics
+    do
+        rm -f -- "$QS_DIR/scripts/$f.py"
+    done
+
+    rm -f -- \
+        "$QS_DIR/assets/shigurepls.webp" \
+        "$QS_DIR/assets/konatapls.gif"
+}
+
+restore_directory() {
+    local source="$1"
+    local destination="$2"
+
+    [[ -d "$source" ]] || return 0
+
+    mkdir -p "$destination"
+
+    # Include hidden files as well.
+    cp -a -- "$source/." "$destination/"
+}
+
+restore_backup() {
+    local backup_dir
+
+    if [[ ! -f "$BACKUP_RECORD" ]]; then
+        warn "No backup record found at $BACKUP_RECORD."
+        return 0
+    fi
+
+    IFS= read -r backup_dir < "$BACKUP_RECORD" || true
+
+    if [[ -z "$backup_dir" || ! -d "$backup_dir" ]]; then
+        warn "Backup directory is missing. Nothing restored."
+        return 1
+    fi
+
+    # Only trust backup directories created inside QS_DIR.
+    if [[ "$(dirname -- "$backup_dir")" != "$QS_DIR" ||
+          "$(basename -- "$backup_dir")" != .backup-desktop-hud-* ]]; then
+        err "Invalid backup directory path: $backup_dir"
+        return 1
+    fi
+
+    info "Restoring backup from $backup_dir..."
+
+    if ! remove_hud_files; then
+        warn "Could not remove all HUD files."
+        RESTORE_FAILED=1
+    fi
+
+    if ! restore_directory \
+        "$backup_dir/modules/background" \
+        "$QS_DIR/modules/background"; then
+        warn "Failed to restore background modules."
+        RESTORE_FAILED=1
+    fi
+
+    if ! restore_directory \
+        "$backup_dir/scripts" \
+        "$QS_DIR/scripts"; then
+        warn "Failed to restore scripts."
+        RESTORE_FAILED=1
+    fi
+
+    if [[ -f "$backup_dir/caelestia-shell.json" ]]; then
+        if ! cp -af -- \
+            "$backup_dir/caelestia-shell.json" \
+            "$CAELESTIA_CFG_DIR/shell.json"; then
+            warn "Failed to restore Caelestia shell.json."
+            RESTORE_FAILED=1
+        fi
+    fi
+
+    if [[ -f "$backup_dir/qs-shell.json" ]]; then
+        if ! cp -af -- \
+            "$backup_dir/qs-shell.json" \
+            "$QS_DIR/shell.json"; then
+            warn "Failed to restore Quickshell shell.json."
+            RESTORE_FAILED=1
+        fi
+    fi
+
+    if (( RESTORE_FAILED == 1 )); then
+        err "Restoration incomplete. Backups have been preserved."
+        return 1
+    fi
+
+    rm -f -- "$BACKUP_RECORD"
+
+    CHANGED=1
+
+    ok "Original files restored"
+
+    # Keep the backup until the seeded-copy decision is complete.
+    return 0
+}
+
+remove_seeded_config() {
+    [[ -f "$SEEDED_MARKER" ]] || return 0
+    [[ -d "$QS_DIR" && ! -L "$QS_DIR" ]] || return 0
+
+    info "A system-wide Caelestia configuration was copied here:"
+    info "$QS_DIR"
+
+    if confirm "Remove this user-level copy and use the system-wide configuration again?"; then
         rm -rf -- "$QS_DIR"
-        ok "Removed $QS_DIR; the system-wide Caelestia config is used again"
+        CHANGED=1
+        ok "User-level copy removed"
     else
-        warn "Kept $QS_DIR; it still shadows the system-wide config. Remove it manually (or re-run with -y) to use the packaged one."
+        warn "Kept the user-level copy."
+        warn "It will continue to shadow the system-wide Caelestia configuration."
     fi
-fi
+}
 
-if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+cleanup_backup() {
+    local backup_dir=""
+
+    [[ -f "$BACKUP_RECORD" ]] || return 0
+
+    IFS= read -r backup_dir < "$BACKUP_RECORD" || true
+
+    [[ -n "$backup_dir" && -d "$backup_dir" ]] || return 0
+
+    if [[ "$(dirname -- "$backup_dir")" != "$QS_DIR" ||
+          "$(basename -- "$backup_dir")" != .backup-desktop-hud-* ]]; then
+        warn "Skipping cleanup of untrusted backup path."
+        return 0
+    fi
+
+    rm -rf -- "$backup_dir"
+}
+
+get_caelestia_pids() {
+    pgrep -u "$UID" -f \
+        '(^|/)qs -c caelestia([[:space:]]|$)' || true
+}
+
+restart_caelestia() {
+    local attempt
+    local pids
+    local pid
+
+    [[ -n "${WAYLAND_DISPLAY:-}" ]] || {
+        warn "No Wayland session detected. Restart Caelestia manually."
+        return 0
+    }
+
+    if ! command -v pgrep >/dev/null 2>&1; then
+        warn "pgrep is unavailable. Cannot safely verify shell shutdown."
+        return 1
+    fi
+
+    if ! command -v caelestia >/dev/null 2>&1; then
+        warn "Caelestia command not found."
+        return 1
+    fi
+
+    info "Stopping existing Caelestia shell..."
+
     qs -c caelestia kill >/dev/null 2>&1 || true
-    sleep 0.5
+
+    for ((attempt = 0; attempt < 25; attempt++)); do
+        pids="$(get_caelestia_pids)"
+
+        [[ -z "$pids" ]] && break
+
+        sleep 0.2
+    done
+
+    # Fallback: send SIGTERM to remaining Caelestia instances.
+    pids="$(get_caelestia_pids)"
+
+    if [[ -n "$pids" ]]; then
+        warn "Graceful shutdown did not finish. Sending SIGTERM..."
+
+        while IFS= read -r pid; do
+            [[ -n "$pid" ]] && kill -TERM "$pid" 2>/dev/null || true
+        done <<< "$pids"
+
+        for ((attempt = 0; attempt < 25; attempt++)); do
+            pids="$(get_caelestia_pids)"
+
+            [[ -z "$pids" ]] && break
+
+            sleep 0.2
+        done
+    fi
+
+    pids="$(get_caelestia_pids)"
+
+    if [[ -n "$pids" ]]; then
+        warn "Caelestia processes are still running:"
+        printf '%s\n' "$pids"
+        err "Refusing to launch another instance."
+        return 1
+    fi
+
+    info "Starting Caelestia shell..."
+
     setsid caelestia shell -d >/dev/null 2>&1 < /dev/null &
-    ok "Caelestia restarted"
-fi
+
+    sleep 1
+
+    pids="$(get_caelestia_pids)"
+
+    if [[ -n "$pids" ]]; then
+        ok "Caelestia restarted"
+    else
+        warn "Caelestia launch was requested, but no process was detected."
+        warn "Check Quickshell logs for errors."
+        return 1
+    fi
+}
+
+main() {
+    info "Starting Caelestia Desktop HUD removal..."
+
+    remove_service
+
+    if restore_backup; then
+        if (( RESTORE_FAILED == 0 )); then
+            remove_seeded_config
+
+            if [[ -d "$QS_DIR" ]]; then
+                cleanup_backup
+            fi
+        fi
+    fi
+
+    if (( RESTORE_FAILED == 1 )); then
+        err "Uninstallation incomplete. Fix the restoration errors before retrying."
+        return 1
+    fi
+
+    if (( CHANGED == 0 )); then
+        ok "No HUD installation changes found."
+        info "Nothing to uninstall. Caelestia was left untouched."
+        return 0
+    fi
+
+    if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+        restart_caelestia || \
+            warn "Uninstallation completed, but Caelestia needs attention."
+    else
+        warn "Restart Caelestia manually after entering your Wayland session."
+    fi
+
+    echo
+    ok "Uninstallation completed!"
+}
+
+main "$@"
