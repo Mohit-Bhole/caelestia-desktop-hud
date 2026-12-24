@@ -90,7 +90,8 @@ class DepthRemoveTests(unittest.TestCase):
                 Path(command[-1]).touch()
                 return types.SimpleNamespace(returncode=0)
 
-            with patch.object(depth_remove.subprocess, "run", side_effect=run):
+            with patch.object(depth_remove, "run_worker", side_effect=run), \
+                    patch.object(depth_remove.subprocess, "run", side_effect=run):
                 depth_remove.process_wallpaper(
                     "test-model", str(input_path), str(output_path), str(analysis_path)
                 )
@@ -113,11 +114,13 @@ class DepthRemoveTests(unittest.TestCase):
             output_path.touch()
             analysis_path.touch()
 
-            with patch.object(depth_remove.subprocess, "run") as run:
+            with patch.object(depth_remove, "run_worker") as worker, \
+                    patch.object(depth_remove.subprocess, "run") as run:
                 depth_remove.process_wallpaper(
                     "test-model", str(input_path), str(output_path), str(analysis_path)
                 )
 
+            worker.assert_not_called()
             run.assert_not_called()
 
     def test_existing_cutout_runs_only_missing_analysis(self):

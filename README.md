@@ -22,6 +22,8 @@ Borderless, Material You–synced desktop widgets, an iOS-style AI depth-effect 
   - **Agenda (`DesktopAgenda.qml`)**: Plain-text schedule backed by `~/.config/desktop-agenda.txt` (`HH:MM|Title|Day`).
   - **System Monitor (`DesktopSystem.qml`)**: CPU, RAM, Disk, Temperature bars + network throughput (`↓ / ↑`) and uptime via `/proc`, `df`, and `sensors` (2s refresh).
   - **GitHub Activity (`GithubActivity.qml`)**: 16-week contribution heatmap, yearly total, longest streak, repos/stars/followers, and recent commits via `gh api graphql` with full offline cache (`~/.cache/caelestia/github_activity.json`).
+- **Resource-saving mode** — One toggle hides the widgets and pauses everything they do: network fetches, system polling, lyrics, animated GIFs, the audio visualiser and the AI cutout service. The clock stays, without the depth effect. See [Resource-saving mode](#resource-saving-mode).
+- **Theme-aware contrast gradients** — The left and right gradients that keep text readable now use Caelestia's `m3background` instead of a fixed color.
 
 ---
 
@@ -60,6 +62,24 @@ cd caelestia-desktop-hud
 ```bash
 ./uninstall.sh
 ```
+
+---
+
+## Resource-saving mode
+
+Gaming, on battery, or just want a clean desktop? Switch the HUD to resource-saving mode:
+
+```bash
+~/.config/quickshell/caelestia/scripts/resource_mode.py toggle   # or: saving / normal
+```
+
+It writes `~/.local/state/caelestia/resource-saving` (the widgets react instantly) and stops or restarts the depth cutout service. Bind it to a key in `hyprland.conf`:
+
+```ini
+bind = SUPER SHIFT, E, exec, ~/.config/quickshell/caelestia/scripts/resource_mode.py toggle
+```
+
+**Optional bar button.** `extras/ResourceSaverButton.qml` is the eco button I use in my bar (it shows the current mode and toggles it). It isn't installed automatically because it means editing a Caelestia bar file: copy it to `~/.config/quickshell/caelestia/modules/bar/components/`, then add `ResourceSaverButton {}` where you want it, for example at the end of the layout in `modules/bar/components/Clock.qml`.
 
 ---
 
