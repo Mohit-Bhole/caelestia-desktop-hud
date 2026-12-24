@@ -6,6 +6,12 @@ Borderless, Material You–synced desktop widgets, an iOS-style AI depth-effect 
 
 > **[▶ Watch full 1080p MP4 recording (with audio)](assets/demo.mp4)** · [Static screenshot](preview.jpg)
 
+**▶ Latest recording, with sound** (*Remember When* by Wallows, live lyrics, Bongo Cat and a dancing mascot):
+
+https://github.com/user-attachments/assets/a1d90cfd-1adc-41dc-a143-2d338a4672a3
+
+**Already on Caelestia? It's one command:** `git clone https://github.com/atheon006/caelestia-desktop-hud && cd caelestia-desktop-hud && ./install.sh` ([details](#installation)). Your files are backed up first and `./uninstall.sh` puts everything back. Want to move things with the mouse instead of editing QML? See [Remix it with Tokimy](#remix-it-with-tokimy).
+
 ## Features
 
 - **Material You Theme Sync** — Every widget uses Caelestia's  `Colours.palette` (`m3primary`, `m3onSurface`, `m3onSurfaceVariant`, `m3tertiaryContainer`) with smooth `CAnim` transitions whenever you change wallpapers.
@@ -29,7 +35,7 @@ Borderless, Material You–synced desktop widgets, an iOS-style AI depth-effect 
 
 ## Prerequisites
 
-- Working **[Caelestia Shell](https://github.com/caelestia-dots/shell)** install at `~/.config/quickshell/caelestia`
+- Working **[Caelestia Shell](https://github.com/caelestia-dots/shell)** install at `~/.config/quickshell/caelestia`. A packaged, system-wide Caelestia works too: the installer copies it to your config folder first.
 - `quickshell`, `python3`, `curl`
 - **Recommended:**
   - `ttf-rubik` (or Rubik font installed)
@@ -80,6 +86,18 @@ bind = SUPER SHIFT, E, exec, ~/.config/quickshell/caelestia/scripts/resource_mod
 ```
 
 **Optional bar button.** `extras/ResourceSaverButton.qml` is the eco button I use in my bar (it shows the current mode and toggles it). It isn't installed automatically because it means editing a Caelestia bar file: copy it to `~/.config/quickshell/caelestia/modules/bar/components/`, then add `ResourceSaverButton {}` where you want it, for example at the end of the layout in `modules/bar/components/Clock.qml`.
+
+---
+
+## Remix it with Tokimy
+
+Want this layout but your way, without touching QML? **[Tokimy](https://github.com/elvisali029-boop/tokimy)** (desktop widgets for Hyprland, by Iro007, I contribute to it) detects this HUD and rebuilds it in one click:
+
+- *Existing* → *Rebuild this desktop in Tokimy*: the same widgets, spots, colors, data, mascots and Bongo Cat, as normal Tokimy widgets.
+- Then drag, resize, recolor or remove anything with the mouse, at any resolution, and click *Apply*.
+- Add animated 7TV emotes from its interface, or use an animated wallpaper.
+- Your Caelestia config is never changed. While Tokimy is open, it hides this HUD through the resource-saving mode above, so you never get two layers.
+- Not on Caelestia? The **Caelestia HUD** theme in Tokimy's gallery gives you the same layout.
 
 ---
 
@@ -137,7 +155,7 @@ gh auth login
 
 - Mascot GIFs/WebPs live in `~/.config/quickshell/caelestia/assets/` (`shigurepls.webp`, `konatapls.gif`) and are listed in `danceMascot.mascots` inside `modules/background/Background.qml`. Drop more 7TV transparent `.webp`/`.gif` files there and add them to the array!
 - Widget headers and weather strings currently default to French (`MÉTÉO`, `À FAIRE`, `EN LECTURE`, `lang=fr` in `DesktopWeather.qml`). You can easily edit the `title:` strings in `Desktop*.qml` and switch `lang=fr` to `lang=en` in `DesktopWeather.qml` if preferred.
-- Widget positions in `Background.qml` are tuned for **1920×1080**; adjust `x` / `y` / `rightMargin` if you run a different resolution.
+- Widget positions in `Background.qml` are tuned for **1920×1080**; adjust `x` / `y` / `rightMargin` if you run a different resolution, or rebuild the HUD in [Tokimy](#remix-it-with-tokimy) and move things with the mouse.
 
 ---
 
@@ -146,10 +164,10 @@ gh auth login
 | Component | Version |
 |-----------|---------|
 | **Distro** | CachyOS (Arch-based) |
-| **Compositor** | Hyprland |
-| **Shell** | Caelestia Shell (Quickshell 0.2.x) |
+| **Compositor** | Hyprland 0.57 |
+| **Shell** | Caelestia Shell (Quickshell 0.3.2) |
 | **Display** | 1920×1080 |
-| **Qt** | 6.11.x |
+| **Qt** | 6.12.x |
 
 > [!NOTE]
 > Positions are tuned for **1920×1080**. If you run a different resolution, adjust `x` / `y` / `rightMargin` values in `modules/background/Background.qml`.
